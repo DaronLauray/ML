@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
@@ -10,6 +10,24 @@ import refresh_kaggle_models as refresh
 
 
 class KaggleVersionTests(unittest.TestCase):
+    def test_metadata_request_authenticates_with_kaggle_api_token(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"currentVersionNumberNullable": 561}'
+
+        with patch.dict('os.environ', {'KAGGLE_API_TOKEN': 'test-token'}):
+            with patch.object(refresh, 'urlopen', return_value=response) as urlopen:
+                version = refresh.latest_dataset_version()
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header('Authorization'), 'Bearer test-token')
+        self.assertEqual(version, 561)
+
+    def test_metadata_request_requires_kaggle_api_token(self):
+        with patch.dict('os.environ', {'KAGGLE_API_TOKEN': ''}):
+            with self.assertRaisesRegex(RuntimeError, 'KAGGLE_API_TOKEN'):
+                refresh.latest_dataset_version()
+
     def test_reads_current_version_from_dataset_metadata(self):
         self.assertEqual(
             refresh.parse_dataset_version({'currentVersionNumberNullable': 561}),
