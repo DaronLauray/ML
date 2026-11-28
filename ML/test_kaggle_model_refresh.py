@@ -6,24 +6,50 @@ from unittest.mock import patch
 import pandas as pd
 
 import nba_winner_predictor as winner
-from refresh_kaggle_models import parse_dataset_version, version_changed
+import refresh_kaggle_models as refresh
 
 
 class KaggleVersionTests(unittest.TestCase):
     def test_reads_current_version_from_dataset_metadata(self):
         self.assertEqual(
-            parse_dataset_version({'currentVersionNumberNullable': 561}),
+            refresh.parse_dataset_version({'currentVersionNumberNullable': 561}),
             561,
         )
 
     def test_rejects_metadata_without_a_version(self):
         with self.assertRaises(RuntimeError):
-            parse_dataset_version({})
+            refresh.parse_dataset_version({})
 
     def test_only_refreshes_when_the_published_version_changes(self):
-        self.assertFalse(version_changed(561, '561'))
-        self.assertTrue(version_changed(562, '561'))
-        self.assertTrue(version_changed(561, None))
+        self.assertFalse(refresh.version_changed(561, '561'))
+        self.assertTrue(refresh.version_changed(562, '561'))
+        self.assertTrue(refresh.version_changed(561, None))
+
+    def test_existing_update_branch_version_prevents_retraining(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            version_file = Path(temp_dir) / 'kaggle-dataset-version.txt'
+            version_file.write_text('561', encoding='utf-8')
+            with patch.object(refresh, 'VERSION_FILE', version_file):
+                with patch.dict(
+                    'os.environ',
+                    {'KAGGLE_RECORDED_VERSION': '562'},
+                ):
+                    recorded = refresh.read_recorded_version()
+
+        self.assertEqual(recorded, '562')
+
+    def test_main_marker_wins_when_newer_than_update_branch(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            version_file = Path(temp_dir) / 'kaggle-dataset-version.txt'
+            version_file.write_text('563', encoding='utf-8')
+            with patch.object(refresh, 'VERSION_FILE', version_file):
+                with patch.dict(
+                    'os.environ',
+                    {'KAGGLE_RECORDED_VERSION': '562'},
+                ):
+                    recorded = refresh.read_recorded_version()
+
+        self.assertEqual(recorded, '563')
 
 
 class KaggleCsvFallbackTests(unittest.TestCase):

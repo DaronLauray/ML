@@ -18,13 +18,36 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      changed: ${{ steps.source.outputs.changed }}
+      pull-requests: write
     steps:
       - name: Check out main
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
+
+      - name: Read the existing model update branch
+        id: update_branch
+        env:
+          UPDATE_BRANCH: kaggle-model-updates
+        run: |
+          set +e
+          git ls-remote --exit-code --heads origin "refs/heads/${UPDATE_BRANCH}" >/dev/null 2>&1
+          ls_remote_status=$?
+          set -e
+
+          if [ "$ls_remote_status" -eq 0 ]; then
+            git fetch origin "refs/heads/${UPDATE_BRANCH}:refs/remotes/origin/${UPDATE_BRANCH}"
+            version="$(git show "refs/remotes/origin/${UPDATE_BRANCH}:.github/kaggle-dataset-version.txt" 2>/dev/null | tr -d '\r\n' || true)"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "version=${version}" >> "$GITHUB_OUTPUT"
+          elif [ "$ls_remote_status" -eq 2 ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Failed to query the model update branch (git ls-remote exit ${ls_remote_status})."
+            exit "$ls_remote_status"
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -40,6 +63,7 @@ jobs:
         id: source
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_RECORDED_VERSION: ${{ steps.update_branch.outputs.version }}
         run: python ML/refresh_kaggle_models.py
 
       - name: Train both models and export static assets
@@ -52,41 +76,40 @@ jobs:
           python ML/generate_static_site.py
           python -c "import os; from pathlib import Path; Path('.github/kaggle-dataset-version.txt').write_text(os.environ['KAGGLE_DATASET_VERSION'] + '\n', encoding='utf-8')"
 
-      - name: Commit refreshed static assets
+      - name: Push refreshed assets to the update branch
         if: steps.source.outputs.changed == 'true'
         env:
           KAGGLE_DATASET_VERSION: ${{ steps.source.outputs.version }}
+          UPDATE_BRANCH: kaggle-model-updates
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$UPDATE_BRANCH"
           git add .github/kaggle-dataset-version.txt site/assets/game_model.json site/assets/team_profiles.json site/assets/player_model.json site/assets/player_profiles.json
           git commit -m "Update static models from Kaggle dataset v${KAGGLE_DATASET_VERSION}"
-          git push origin HEAD:main
+          if git show-ref --verify --quiet "refs/remotes/origin/${UPDATE_BRANCH}"; then
+            expected="$(git rev-parse "refs/remotes/origin/${UPDATE_BRANCH}")"
+            git push --force-with-lease="refs/heads/${UPDATE_BRANCH}:${expected}" origin "HEAD:refs/heads/${UPDATE_BRANCH}"
+          else
+            git push origin "HEAD:refs/heads/${UPDATE_BRANCH}"
+          fi
 
-      - name: Upload Pages artifact
-        if: steps.source.outputs.changed == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
+      - name: Create or update the model assets pull request
+        if: steps.source.outputs.changed == 'true' || steps.update_branch.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KAGGLE_DATASET_VERSION: ${{ steps.source.outputs.version }}
+          SOURCE_CHANGED: ${{ steps.source.outputs.changed }}
+          UPDATE_BRANCH: kaggle-model-updates
+        run: |
+          title="Update static models from Kaggle dataset v${KAGGLE_DATASET_VERSION}"
+          body="Refresh the static NBA predictors using Kaggle dataset version ${KAGGLE_DATASET_VERSION}. This PR updates only the exported JSON assets and the source-version marker."
+          pr_number="$(gh pr list --state open --base main --head "$UPDATE_BRANCH" --json number --jq '.[0].number // empty')"
 
-  deploy:
-    needs: refresh
-    if: needs.refresh.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: pages
-      cancel-in-progress: true
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Set up Pages
-        uses: actions/configure-pages@v5
-
-      - name: Deploy updated site
-        id: deployment
-        uses: actions/deploy-pages@v4
+          if [ -n "$pr_number" ]; then
+            gh pr edit "$pr_number" --title "$title" --body "$body"
+          elif [ "$SOURCE_CHANGED" = "true" ] || ! git diff --quiet "origin/main...origin/${UPDATE_BRANCH}" -- .github/kaggle-dataset-version.txt site/assets/game_model.json site/assets/team_profiles.json site/assets/player_model.json site/assets/player_profiles.json; then
+            gh pr create --base main --head "$UPDATE_BRANCH" --title "$title" --body "$body"
+          else
+            echo "No unmerged model update exists; no pull request is needed."
+          fi
