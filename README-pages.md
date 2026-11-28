@@ -1,26 +1,7 @@
-# GitHub Pages deployment
+# GitHub Pages Static App
 
-This repository contains a static GitHub Pages version of the NBA Winner Predictor interface.
+The Pages workflow deploys only the `site/` directory. The game-winner and player-performance models run in the browser from the JSON assets under `site/assets/`; no Flask server is used at runtime.
 
-## Files
+The bundled profiles use the latest available history and do not support predictions for a selected past date. Player predictions are available only when both matchup teams have player-model history.
 
-- index.html — main page
-- styles.css — page styling
-- app.js — static prediction logic
-
-## Deploying to GitHub Pages
-
-1. Push this repository to GitHub.
-2. In GitHub, open the repository settings.
-3. Go to Pages.
-4. Set the source to the main branch and root folder.
-5. Save.
-
-Your app will publish at:
-
-https://daronlauray.github.io/ML/
-
-## Notes
-
-This version is static and does not require a Python/Flask backend.
-It estimates a matchup probability from the selected teams and optional date.
+When the trained models or source data change, regenerate the JSON assets and include the updated files from `site/assets/` in the Pages update. The training datasets and Python model binaries are not part of the deployed Pages artifact.
