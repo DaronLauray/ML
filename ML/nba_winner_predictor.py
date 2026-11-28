@@ -13,8 +13,9 @@ MODEL_PATH = str(Path(__file__).resolve().parent / 'nba_winner_model.joblib')
 
 TEAM_STATS_FILE = 'TeamStatistics.csv'
 TEAM_ADV_FILE = 'TeamStatisticsAdvanced.csv'
+TEAM_STATS_EXTENDED_FILE = 'TeamStatisticsExtended.csv'
 PLAYER_USAGE_FILE = 'PlayerStatisticsUsage.csv'
-PLAYER_STATS_FILE = 'PlayerStatistics.csv'
+PLAYER_STATS_FILE = 'PlayerStatisticsExtended.csv'
 GAMES_FILE = 'Games.csv'
 
 FEATURE_COLUMNS = [
@@ -67,7 +68,28 @@ def load_team_stats():
 def load_team_advanced():
     path = os.path.join(DATA_DIR, TEAM_ADV_FILE)
     nrows = int(os.environ.get('SAMPLE_N')) if os.environ.get('SAMPLE_N') else None
-    df = pd.read_csv(path, low_memory=False, dtype={'gameId': str, 'teamId': str}, nrows=nrows)
+    if os.path.exists(path):
+        df = pd.read_csv(
+            path,
+            low_memory=False,
+            dtype={'gameId': str, 'teamId': str},
+            nrows=nrows,
+        )
+    else:
+        path = os.path.join(DATA_DIR, TEAM_STATS_EXTENDED_FILE)
+        df = pd.read_csv(
+            path,
+            usecols=[
+                'gameId', 'gameDateTimeEst', 'teamId', 'netRating',
+                'offensiveRating', 'defensiveRating',
+            ],
+            low_memory=False,
+            dtype={'gameId': str, 'teamId': str},
+            nrows=nrows,
+        ).rename(columns={
+            'offensiveRating': 'offRating',
+            'defensiveRating': 'defRating',
+        })
     df['gameDateTimeEst'] = pd.to_datetime(df['gameDateTimeEst'], utc=True, errors='coerce')
     df['gameId'] = df['gameId'].astype(str)
     df['teamId'] = df['teamId'].astype(str)
@@ -79,9 +101,24 @@ def load_team_advanced():
 
 def load_player_usage():
     path = os.path.join(DATA_DIR, PLAYER_USAGE_FILE)
-    usecols = ['gameId', 'playerteamName', 'usgPct']
+    usage_column = 'usgPct'
+    if not os.path.exists(path):
+        path = os.path.join(DATA_DIR, PLAYER_STATS_FILE)
+        usage_column = 'usagePercentage'
+
+    usecols = ['gameId', 'playerteamName', usage_column]
     nrows = int(os.environ.get('SAMPLE_N')) if os.environ.get('SAMPLE_N') else None
-    df = pd.read_csv(path, low_memory=False, usecols=usecols, dtype={'gameId': str, 'playerteamName': str}, nrows=nrows)
+    df = pd.read_csv(
+        path,
+        low_memory=True,
+        usecols=usecols,
+        dtype={'gameId': str, 'playerteamName': str},
+        engine='c',
+        on_bad_lines='skip',
+        nrows=nrows,
+    )
+    if usage_column != 'usgPct':
+        df = df.rename(columns={usage_column: 'usgPct'})
     df['usgPct'] = pd.to_numeric(df['usgPct'], errors='coerce')
     df['gameId'] = df['gameId'].astype(str)
     return df
@@ -90,14 +127,13 @@ def load_player_usage():
 def load_player_stats():
     path = os.path.join(DATA_DIR, PLAYER_STATS_FILE)
     usecols = ['gameId', 'playerteamName', 'points']
-    # use python engine and skip problematic lines to avoid tokenization OOM on malformed rows
     nrows = int(os.environ.get('SAMPLE_N')) if os.environ.get('SAMPLE_N') else None
     df = pd.read_csv(
         path,
         low_memory=True,
         usecols=usecols,
         dtype={'gameId': str, 'playerteamName': str},
-        engine='python',
+        engine='c',
         on_bad_lines='skip',
         nrows=nrows,
     )
