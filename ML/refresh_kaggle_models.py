@@ -28,10 +28,23 @@ def parse_dataset_version(metadata):
     return version
 
 
+def get_kaggle_api_token():
+    token = os.environ.get('KAGGLE_API_TOKEN', '').strip()
+    if not token:
+        raise RuntimeError(
+            'Configure the KAGGLE_API_TOKEN GitHub Actions secret before querying Kaggle.'
+        )
+    return token
+
+
 def latest_dataset_version():
+    token = get_kaggle_api_token()
     request = Request(
         DATASET_API_URL,
-        headers={'User-Agent': 'NBA-model-refresh/1.0'},
+        headers={
+            'Authorization': f'Bearer {token}',
+            'User-Agent': 'NBA-model-refresh/1.0',
+        },
     )
     try:
         with urlopen(request, timeout=30) as response:
@@ -70,11 +83,7 @@ def write_github_output(name, value):
 
 
 def download_source_files(version):
-    token = os.environ.get('KAGGLE_API_TOKEN')
-    if not token:
-        raise RuntimeError(
-            'Configure the KAGGLE_API_TOKEN GitHub Actions secret before downloading.'
-        )
+    get_kaggle_api_token()
 
     import kagglehub
 
