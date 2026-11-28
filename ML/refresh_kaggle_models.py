@@ -45,6 +45,23 @@ def version_changed(latest_version, recorded_version):
     return str(latest_version) != str(recorded_version or '').strip()
 
 
+def read_recorded_version():
+    versions = []
+    branch_version = os.environ.get('KAGGLE_RECORDED_VERSION')
+    if branch_version and branch_version.strip():
+        versions.append(branch_version.strip())
+    if VERSION_FILE.exists():
+        main_version = VERSION_FILE.read_text(encoding='utf-8').strip()
+        if main_version:
+            versions.append(main_version)
+
+    if not versions:
+        return None
+    if not all(version.isdigit() for version in versions):
+        raise RuntimeError('A stored Kaggle dataset version marker is invalid.')
+    return str(max(int(version) for version in versions))
+
+
 def write_github_output(name, value):
     output_path = os.environ.get('GITHUB_OUTPUT')
     if output_path:
@@ -81,11 +98,7 @@ def download_source_files(version):
 
 def main():
     version = latest_dataset_version()
-    recorded_version = (
-        VERSION_FILE.read_text(encoding='utf-8').strip()
-        if VERSION_FILE.exists()
-        else None
-    )
+    recorded_version = read_recorded_version()
     changed = version_changed(version, recorded_version)
     write_github_output('version', version)
     write_github_output('changed', str(changed).lower())
