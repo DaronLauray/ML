@@ -70,6 +70,17 @@ class KaggleVersionTests(unittest.TestCase):
         self.assertEqual(recorded, '563')
 
 
+class KaggleTrainingCliTests(unittest.TestCase):
+    def test_train_option_does_not_start_interactive_console(self):
+        with patch('sys.argv', ['nba_winner_predictor.py', '--train']):
+            with patch.object(winner, 'train_model') as train_model:
+                with patch.object(winner, 'run_console_ui') as run_console_ui:
+                    winner.main()
+
+        train_model.assert_called_once_with()
+        run_console_ui.assert_not_called()
+
+
 class KaggleCsvFallbackTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
