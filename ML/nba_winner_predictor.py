@@ -1,3 +1,4 @@
+import argparse
 import os
 from pathlib import Path
 import pandas as pd
@@ -384,7 +385,18 @@ def run_console_ui():
 
 
 def main():
+    parser = argparse.ArgumentParser(description='NBA Winner Predictor')
+    parser.add_argument(
+        '--train',
+        action='store_true',
+        help='Train the model without starting the interactive predictor.',
+    )
+    args = parser.parse_args()
+
     print('NBA Winner Predictor')
+    if args.train:
+        train_model()
+        return
     if not os.path.exists(MODEL_PATH):
         train_model()
     run_console_ui()
